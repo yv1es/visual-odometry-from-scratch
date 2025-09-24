@@ -26,7 +26,9 @@ def disambiguateRelativePose(Rots, u3, points0_h, points1_h, K1, K2):
     """
     M1 = K1 @ np.eye(3, 4)
 
-    total_points_in_front_best = 0
+    R = Rots[:, :, 0]
+    T = u3
+    total_points_in_front_best = -1
     for iRot in range(2):
         R_C2_C1_test = Rots[:, :, iRot]
 
@@ -39,9 +41,10 @@ def disambiguateRelativePose(Rots, u3, points0_h, points1_h, K1, K2):
             # project in both cameras
             P_C2 = np.c_[R_C2_C1_test, T_C2_C1_test] @ P_C1
 
-            num_points_in_front1 = np.sum(P_C1[2, :] > 0)
-            num_points_in_front2 = np.sum(P_C2[2, :] > 0)
-            total_points_in_front = num_points_in_front1 + num_points_in_front2
+            # A point only counts if it is in front of *both* cameras. Summing
+            # two independent counts lets a configuration win on camera 1 alone.
+            in_front = (P_C1[2, :] > 0) & (P_C2[2, :] > 0)
+            total_points_in_front = np.sum(in_front)
 
             if total_points_in_front > total_points_in_front_best:
                 # Keep the rotation that gives the highest number of points
