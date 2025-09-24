@@ -14,7 +14,6 @@ def linearTriangulation(p1, p2, M1, M2):
     Output:
      - P np.ndarray(4, N): homogeneous coordinates of 3-D points
     """
-    pass
     assert p1.shape == p2.shape, "Input points dimension mismatch"
     assert p1.shape[0] == 3, "Points must have three columns"
     assert M1.shape == (3, 4), "Matrix M1 must be 3 rows and 4 columns"
@@ -34,7 +33,10 @@ def linearTriangulation(p1, p2, M1, M2):
         _, _, vh = np.linalg.svd(A, full_matrices=False)
         P[:, i] = vh.T[:, -1]
 
-    # Dehomogenize (P is expressed in homoegeneous coordinates)
-    P /= P[3, :]
+    # Dehomogenize (P is expressed in homoegeneous coordinates). Points at (or
+    # near) infinity have w ~ 0 and would turn the whole column into inf/nan.
+    w = P[3, :]
+    w = np.where(np.abs(w) < 1e-12, 1e-12, w)
+    P /= w
 
     return P
