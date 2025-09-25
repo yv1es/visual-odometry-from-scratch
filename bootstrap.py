@@ -146,9 +146,9 @@ def bootstrapping_sift(images: np.ndarray, K, plot=False) -> S:
         1,
         P,
         X,
-        np.array([]).reshape((2, -1)),
-        np.array([]).reshape((2, -1)),
-        np.array([]).reshape((12, -1)),
+        np.array([]).reshape((2, 0)),
+        np.array([]).reshape((2, 0)),
+        np.array([]).reshape((12, 0)),
     )
 
 
@@ -161,28 +161,31 @@ def bootstrapping_klt(images: np.ndarray, K, plot=False):
     print(f"Got {num_frames} images with resolution {h} x {w}")
 
     init_pts = cv2.goodFeaturesToTrack(images[0], 3000, 0.001, 5.0).reshape(-1, 2)
+
+    # Track the corners through every bootstrap frame. The loop used to re-seed
+    # itself with init_pts on each iteration, so it threw away the chain it had
+    # just built and never followed a corner past one frame; and because it also
+    # dropped the bookkeeping of which original corner was which, its result was
+    # unusable and silently replaced by a single frame-0 -> frame-N jump below.
+    alive = np.arange(len(init_pts))
     pts_prev = init_pts.reshape(-1, 1, 2)
     img_prev = images[0]
     for i in range(1, num_frames):
         img_next = images[i]
-        flow, sts, _ = cv2.calcOpticalFlowPyrLK(
-            img_prev, img_next, init_pts.reshape(-1, 1, 2), None
-        )
+        flow, sts, _ = cv2.calcOpticalFlowPyrLK(img_prev, img_next, pts_prev, None)
         ok = sts.reshape(-1) == 1
         pts_prev = flow[ok].reshape(-1, 1, 2)
+        alive = alive[ok]
         img_prev = img_next
     ptsN = pts_prev.squeeze(1)
     print(f"After KLT tracking, {len(ptsN)} corners remain to frame {num_frames - 1}.")
 
-    ptsN_single, sts, _ = cv2.calcOpticalFlowPyrLK(
-        images[0], images[-1], init_pts.reshape(-1, 1, 2), None
-    )
-    ok = sts.reshape(-1) == 1
-    p0_in = init_pts[ok]
-    pN_in = ptsN_single[ok].squeeze(1)
-    print(
-        f"Single-pass KLT check: {len(pN_in)} / {len(init_pts)} survive to last frame."
-    )
+    p0_in = init_pts[alive]
+    pN_in = ptsN
+    if len(p0_in) < 8:
+        raise AssertionError(
+            f"Only {len(p0_in)} corners survived bootstrapping, need at least 8"
+        )
 
     F, maskF = cv2.findFundamentalMat(
         p0_in, pN_in, cv2.FM_8POINT + cv2.FM_RANSAC, 1.0, 0.99
@@ -250,8 +253,9 @@ def bootstrapping_klt(images: np.ndarray, K, plot=False):
         plt.tight_layout()
         plt.show()
 
+    # The state describes the last bootstrap frame, not frame 1
     return pose, S(
-        1,
+        num_frames - 1,
         P,
         X,
         np.array([]).reshape((2, 0)),
