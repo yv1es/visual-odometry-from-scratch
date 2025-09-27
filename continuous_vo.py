@@ -75,11 +75,18 @@ def process(
     X_klt = state.X[:, status]
     print(f"KLT found {np.sum(status)} keypoint correspondences")
 
+    # P3P needs at least four correspondences, RANSAC on top of it needs a few
+    # more to have anything to vote with
+    if X_klt.shape[1] < params.MIN_LOCALIZATION_K:
+        raise AssertionError(
+            f"Not enough keypoints survived tracking: {X_klt.shape[1]}/{params.MIN_LOCALIZATION_K}"
+        )
+
     # Use PnP RANSAC for camera localization
     print(f"Running PnP RANSAC on {X_klt.shape[1]} keypoints-landmark correspondences")
     success, rvec, tvec, inliers = cv2.solvePnPRansac(
-        X_klt.T,  # shape: (N_in, 3)
-        p_curr_klt,
+        np.ascontiguousarray(X_klt.T),  # shape: (N_in, 3)
+        np.ascontiguousarray(p_curr_klt),
         K,
         distCoeffs=None,
         flags=cv2.SOLVEPNP_P3P,
@@ -89,11 +96,23 @@ def process(
     )
 
     if not success or inliers is None or len(inliers) <= params.MIN_INLIERS:
-        raise AssertionError(
-            f"PnP RANSAC failed! Maybe not enough inliers ({len(inliers)})"
-        )
+        n_inliers = 0 if inliers is None else len(inliers)
+        raise AssertionError(f"PnP RANSAC failed! Maybe not enough inliers ({n_inliers})")
 
     inliers = inliers.flatten()
+
+    # RANSAC only ever fits a minimal 3-point sample. Refine the winning pose
+    # against every inlier so the trajectory does not inherit the noise of
+    # whichever three points happened to win the vote.
+    rvec, tvec = cv2.solvePnPRefineLM(
+        np.ascontiguousarray(X_klt[:, inliers].T),
+        np.ascontiguousarray(p_curr_klt[inliers]),
+        K,
+        None,
+        rvec,
+        tvec,
+    )
+
     R, _ = cv2.Rodrigues(rvec)
     pose_curr = np.zeros((3, 4))
     pose_curr[:3, :3] = R
