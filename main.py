@@ -25,9 +25,13 @@ def main():
 
     # Bootstrap
     bootstrap_images = np.array(list(islice(images, params.K_BOOTSTRAP)))
-    _, s = bootstrapping_klt(bootstrap_images, K, plot=False)
-    pose_history = []
-    image_prev = next(images)
+    pose, s = bootstrapping_klt(bootstrap_images, K, plot=False)
+    pose_history = [pose[:3, :]]
+
+    # The keypoints in the bootstrapped state live in the *last* bootstrap frame,
+    # so that is the frame the first KLT step has to start from. Pulling a fresh
+    # frame here instead used to shift every keypoint by one frame of motion.
+    image_prev = bootstrap_images[-1]
 
     # Continuous operation
     for image_curr in images:

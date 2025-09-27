@@ -11,4 +11,4 @@ class S:
 
     C: np.ndarray  # Candidate keypoints (2, M)
     F: np.ndarray  # Candidate first observations (2, M)
-    Tau: np.ndarray  # Candidate first camera poses (16, M)
+    Tau: np.ndarray  # Candidate first camera poses, flattened 3x4 (12, M)
