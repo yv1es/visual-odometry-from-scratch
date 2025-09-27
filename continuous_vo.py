@@ -8,6 +8,43 @@ import time
 from visualizer import Visualizer
 
 
+def _track(image_prev, image_curr, points):
+    """KLT with a forward-backward consistency check.
+
+    Tracking forwards only, KLT happily reports success for a window that has
+    slid onto a different structure. Tracking the result back and keeping only
+    the points that land where they started throws those drifted tracks away
+    before they can corrupt a landmark.
+
+    points: np.ndarray (2, N)
+    returns: tracked points (2, M) and the boolean mask (N,) of survivors
+    """
+    p0 = points.T.reshape(-1, 1, 2).astype(np.float32)
+    klt_args = dict(
+        winSize=(params.KLT_WINDOW, params.KLT_WINDOW),
+        maxLevel=params.KLT_PYR_LEVELS,
+    )
+    p1, status_fwd, _ = cv2.calcOpticalFlowPyrLK(
+        image_prev, image_curr, p0, None, **klt_args
+    )
+    p0_back, status_bwd, _ = cv2.calcOpticalFlowPyrLK(
+        image_curr, image_prev, p1, None, **klt_args
+    )
+    fb_error = np.linalg.norm(p0_back.reshape(-1, 2) - p0.reshape(-1, 2), axis=1)
+    ok = (
+        (status_fwd.reshape(-1) == 1)
+        & (status_bwd.reshape(-1) == 1)
+        & (fb_error < params.KLT_MAX_FB_ERROR)
+    )
+
+    # Points pushed outside the image are tracked onto nothing useful
+    h, w = image_curr.shape[:2]
+    xy = p1.reshape(-1, 2)
+    ok &= (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
+
+    return xy[ok].T, ok
+
+
 def process(
     state: S,
     image_curr: np.ndarray,
@@ -26,7 +63,6 @@ def process(
     print("......... Localizing camera pose .........")
 
     # Previous frame tracked keypoints in 2D
-    p_prev = state.P.T.reshape(-1, 1, 2).astype(np.float32)  # shape: (N,1,2)
     num_keypoints = state.P.shape[1]
     if num_keypoints < params.MIN_LOCALIZATION_K:
         raise AssertionError(
@@ -34,19 +70,10 @@ def process(
         )
 
     # Use KLT to find point correspondences
-    p_curr, status, _ = cv2.calcOpticalFlowPyrLK(
-        image_prev,
-        image_curr,
-        p_prev,
-        None,
-        winSize=(params.KLT_WINDOW, params.KLT_WINDOW),
-        maxLevel=params.KLT_PYR_LEVELS,
-    )
-    status = status.reshape(-1)
-    # p_prev_klt = p_prev[status == 1].reshape(-1, 2)
-    p_curr_klt = p_curr[status == 1].reshape(-1, 2)
-    X_klt = state.X[:, status == 1]
-    print(f"KLT found {np.sum(status == 1)} keypoint correspondences")
+    p_curr_klt, status = _track(image_prev, image_curr, state.P)
+    p_curr_klt = p_curr_klt.T
+    X_klt = state.X[:, status]
+    print(f"KLT found {np.sum(status)} keypoint correspondences")
 
     # Use PnP RANSAC for camera localization
     print(f"Running PnP RANSAC on {X_klt.shape[1]} keypoints-landmark correspondences")
@@ -87,22 +114,13 @@ def process(
 
     if state.C.shape[1] > 0:
         # Find candidate correspondences using KLT
-        c_prev = state.C.T.reshape(-1, 1, 2).astype(np.float32)
-        c_curr, status_klt, _ = cv2.calcOpticalFlowPyrLK(
-            image_prev,
-            image_curr,
-            c_prev,
-            None,
-            winSize=(params.KLT_WINDOW, params.KLT_WINDOW),
-            maxLevel=params.KLT_PYR_LEVELS,
-        )
-        status_klt = status_klt.reshape(-1)
-        c_prev_klt = c_prev[status_klt == 1].reshape(-1, 2)
-        c_curr_klt = c_curr[status_klt == 1].reshape(-1, 2)
-        F_klt = state.F[:, status_klt == 1]
-        Tau_klt = state.Tau[:, status_klt == 1]
+        c_curr_klt, status_klt = _track(image_prev, image_curr, state.C)
+        c_prev_klt = state.C[:, status_klt].T
+        c_curr_klt = c_curr_klt.T
+        F_klt = state.F[:, status_klt]
+        Tau_klt = state.Tau[:, status_klt]
         print(
-            f"KLT found {np.sum(status_klt == 1)} out of {state.C.shape[1]} candidate correspondences"
+            f"KLT found {np.sum(status_klt)} out of {state.C.shape[1]} candidate correspondences"
         )
 
         # Compute angles between triangulation rays

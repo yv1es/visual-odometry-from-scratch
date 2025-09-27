@@ -16,3 +16,4 @@ TRIANGULATION_ANGLE_THRESHOLD = np.deg2rad(1.5)
 
 KLT_WINDOW = 5
 KLT_PYR_LEVELS = 5
+KLT_MAX_FB_ERROR = 1.0  # px, forward-backward tracking consistency
