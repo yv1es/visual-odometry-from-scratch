@@ -11,6 +11,7 @@ MIN_INLIERS = 0
 
 MAX_TRACKED_KEYPOINTS = 5000
 MAX_CANDIDATES = 5000
+MIN_CANDIDATE_DISTANCE = 6.0  # px, keep fresh candidates off existing tracks
 
 TRIANGULATION_ANGLE_THRESHOLD = np.deg2rad(1.5)
 

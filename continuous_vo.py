@@ -275,13 +275,16 @@ def process(
 
         # Filter out corners that are too close to existing points
         if corners is not None and len(corners) > 0:
-            if state.C.size > 0:
-                existing_points = np.hstack([state.P, state.C]).T
+            # Compare against the tracked keypoints as well, not just the
+            # candidates: right after bootstrapping C is empty while P is not,
+            # and skipping the check there seeded a duplicate candidate on top
+            # of every keypoint we were already tracking.
+            existing_points = np.hstack([state.P, state.C]).T
+            if existing_points.shape[0] > 0:
                 dist_matrix = np.linalg.norm(
                     corners[:, None, :] - existing_points[None, :, :], axis=2
                 )
-                min_dist = 3.0
-                valid_mask = np.all(dist_matrix > min_dist, axis=1)
+                valid_mask = np.all(dist_matrix > params.MIN_CANDIDATE_DISTANCE, axis=1)
                 distinct_corners = corners[valid_mask]
             else:
                 distinct_corners = corners
