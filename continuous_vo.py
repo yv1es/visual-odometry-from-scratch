@@ -45,6 +45,15 @@ def _track(image_prev, image_curr, points):
     return xy[ok].T, ok
 
 
+def _reprojection_error(K, X_cam, p_obs):
+    """Pixel distance between observed points and landmarks given in camera coordinates."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        proj = K @ X_cam
+        proj = proj[:2] / proj[2]
+        err = np.linalg.norm(proj - p_obs, axis=0)
+    return np.nan_to_num(err, nan=np.inf, posinf=np.inf)
+
+
 def process(
     state: S,
     image_curr: np.ndarray,
@@ -182,39 +191,57 @@ def process(
         if len(to_triangulate) > 0:
             M_end = K @ pose_curr
 
-            # Group together candidates which share the same M_start
+            # Group together candidates which share the same starting pose
             pose_dict = defaultdict(list)
             for idx in to_triangulate:
-                M_start = K @ Tau_klt[:, idx].reshape((3, 4))
-                M_start_key = tuple(M_start.flatten())
-                pose_dict[M_start_key].append(idx)
+                pose_key = tuple(Tau_klt[:, idx])
+                pose_dict[pose_key].append(idx)
 
             # Triangulate candidates which have the same M_start together and append to state
-            for M_start_key, group_idx in pose_dict.items():
-                M_start = np.array(M_start_key).reshape(3, 4)
+            n_kept = 0
+            for pose_key, group_idx in pose_dict.items():
+                pose_start = np.array(pose_key).reshape(3, 4)
+                R_start = pose_start[:, :3]
+                t_start = pose_start[:, 3]
+                M_start = K @ pose_start
                 c_start_group = F_klt[:, group_idx]  # shape (2, N)
                 c_curr_group = c_curr_klt[group_idx].T  # shape (2, N)
 
                 X_new_h = cv2.triangulatePoints(
                     M_start, M_end, c_start_group, c_curr_group
                 )
-                X_new_h /= X_new_h[3, :]
-                X_new = X_new_h[:3, :]  # shape (3, N)
+                # Rays that are still almost parallel give w ~ 0, i.e. a point at
+                # infinity. Dividing by it produces inf/nan landmarks that poison
+                # the next PnP, so drop those columns instead.
+                w = X_new_h[3, :]
+                finite = np.abs(w) > 1e-9
+                X_new = np.full((3, X_new_h.shape[1]), np.nan)
+                X_new[:, finite] = X_new_h[:3, finite] / w[finite]
 
-                # Same "z>0" check to ensure points are in front of both cameras
-                R_start = M_start[:, :3]
-                t_start = M_start[:, 3]
+                # Check the points are in front of both cameras
                 C1 = R_start @ X_new + t_start.reshape(3, 1)
                 C2 = R_end @ X_new + t_end.reshape(3, 1)
+                mask_ok = finite & (C1[2, :] > 0) & (C2[2, :] > 0)
 
-                mask_in_front = (C1[2, :] > 0) & (C2[2, :] > 0)
+                # Reject landmarks that are absurdly far away. Their depth is
+                # essentially unconstrained by a small baseline, and they drag
+                # the pose estimate around.
+                mask_ok &= C2[2, :] < params.MAX_LANDMARK_DEPTH
 
-                X_new = X_new[:, mask_in_front]
-                c_curr_group_filtered = c_curr_group[:, mask_in_front]
+                # Finally, keep only landmarks that actually reproject onto the
+                # two observations that created them.
+                mask_ok &= _reprojection_error(K, C1, c_start_group) < params.MAX_REPROJECTION_ERROR
+                mask_ok &= _reprojection_error(K, C2, c_curr_group) < params.MAX_REPROJECTION_ERROR
+
+                X_new = X_new[:, mask_ok]
+                c_curr_group_filtered = c_curr_group[:, mask_ok]
+                n_kept += int(mask_ok.sum())
 
                 # Append to state
                 state.P = np.hstack((state.P, c_curr_group_filtered))
                 state.X = np.hstack((state.X, X_new))
+
+            print(f"{n_kept} of them passed the triangulation checks")
 
             # Remove triangulated candidates from the 'C/F/Tau' sets
             mask_keep = np.ones(len(c_prev_klt), dtype=bool)
