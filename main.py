@@ -17,7 +17,7 @@ def main():
     K = get_intrinsics(DATASET)
 
     # Create Visualizer
-    visualizer = Visualizer()
+    visualizer = Visualizer(dataset_name=DATASET.name)
 
     # Skip frames in the beginning for debugging
     # skipped_images = np.array(list(islice(images, 700)))

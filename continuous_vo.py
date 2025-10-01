@@ -79,7 +79,9 @@ def process(
         )
 
     # Use KLT to find point correspondences
+    p_prev_all = state.P
     p_curr_klt, status = _track(image_prev, image_curr, state.P)
+    p_prev_tracked = p_prev_all[:, status]
     p_curr_klt = p_curr_klt.T
     X_klt = state.X[:, status]
     print(f"KLT found {np.sum(status)} keypoint correspondences")
@@ -133,6 +135,10 @@ def process(
     X_inliers = X_klt[:, inliers]
     state.P = p1_inliers.T
     state.X = X_inliers
+
+    # Where the surviving keypoints came from, for the visualizer's tracks
+    flow = (p_prev_tracked[:, inliers], p1_inliers.T)
+    inlier_ratio = len(inliers) / max(X_klt.shape[1], 1)
 
     print()
     print(f"Found pose with {len(inliers)} inliers\n{pose_curr}")
@@ -310,18 +316,21 @@ def process(
     print(f"Currently tracking {state.P.shape[1]} keypoints")
     print(f"Currently tracking {state.C.shape[1]} candidates")
 
+    # FPS of the pipeline itself, measured before the optional rendering
+    elapsed_time = time.time() - start_time
+    fps = 1 / max(elapsed_time, 1e-9)
+
     # Optional: visualize results
     if visualizer is not None:
         visualizer.update(
             state,
             image_curr,
             pose_history,
+            flow=flow,
+            inlier_ratio=inlier_ratio,
+            fps=fps,
         )
 
-    # FPS calculation
-    end_time = time.time()
-    elapsed_time = end_time - start_time
-    fps = 1 / elapsed_time
     print()
     print(f"FPS: {fps:.1f}")
     print()
