@@ -615,9 +615,3 @@ class Visualizer:
         else:
             plt.draw()
             plt.pause(0.001)
-
-
-def get_camera_yaw_in_xz(pose_3x4: np.ndarray) -> float:
-    R = pose_3x4[:3, :3]
-    z_world = R[2, :]
-    return np.arctan2(z_world[2], z_world[0])
