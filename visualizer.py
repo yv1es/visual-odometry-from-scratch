@@ -1,8 +1,9 @@
 """Live dashboard for the VO pipeline.
 
-Four panels on one canvas: the current camera frame with its tracked keypoints
-and recent tracks, the trajectory seen from above with the landmark cloud, a
-rolling count of what the pipeline is tracking, and a zoomed local view.
+Three panels on one canvas. The bird's-eye map carries the layout: the
+trajectory and the landmark cloud it has built up are what the pipeline is
+for. Beside it, a smaller camera frame with its tracked keypoints and recent
+tracks, and a compact strip counting what is being tracked.
 """
 
 import os
@@ -46,26 +47,26 @@ IMAGE_CMAP = LinearSegmentedColormap.from_list(
 
 MONO = ["DejaVu Sans Mono", "monospace"]
 
-# Panel geometry, in pixels on a 1440 x 760 canvas
-FIG_W, FIG_H = 1440, 760
+# Panel geometry, in pixels on a 1440 x 810 canvas (16:9, the size the clip is
+# published at, so nothing has to be cropped to fit a card)
+FIG_W, FIG_H = 1440, 810
 DPI = 100
-MARGIN = 30
+MARGIN = 36
 HEADER_H = 50
 TITLE_H = 26  # clearance above each panel for its title
-GAP = 30
-LEFT_W = 946
-RIGHT_W = FIG_W - 2 * MARGIN - LEFT_W - 44
+GUTTER = 44  # between the left column and the map
+MAP_W = 716  # the map gets about half the canvas, at full height
+COUNTS_H = 158  # the count strip stays a strip
+LEFT_W = FIG_W - 2 * MARGIN - MAP_W - GUTTER
 
 TRACK_LENGTH = 6  # how many past positions a keypoint track remembers
 COUNT_WINDOW = 200  # frames shown in the rolling count panel
-LOCAL_POSES = 60  # poses shown in the local view
 
 
 class Visualizer:
-    def __init__(self, dataset_name="", save_dir=None, range_threshold=2.0):
+    def __init__(self, dataset_name="", save_dir=None):
         self.dataset_name = dataset_name
         self.save_dir = save_dir
-        self.range_threshold = range_threshold
         if save_dir is not None:
             os.makedirs(save_dir, exist_ok=True)
 
@@ -79,6 +80,7 @@ class Visualizer:
         self.fig = plt.figure(figsize=(FIG_W / DPI, FIG_H / DPI), dpi=DPI)
         self.fig.patch.set_facecolor(BG)
         self._axes_built = False
+        self._notes_drawn = False
         self._header_artists = []
 
         if save_dir is None:
@@ -97,33 +99,34 @@ class Visualizer:
         img_h, img_w = image_shape[:2]
         self.rule_y = FIG_H - MARGIN - HEADER_H
         content_top = self.rule_y - TITLE_H
-        content_bottom = MARGIN + 34  # room for tick labels under the charts
+        content_bottom = MARGIN + 34  # room for tick labels under the strip
 
-        # Left column: the camera frame keeps the image's own aspect ratio, the
-        # rolling counts take whatever is left below it.
-        frame_h = min(LEFT_W * img_h / img_w, (content_top - content_bottom) * 0.62)
-        frame_w = frame_h * img_w / img_h
+        # The map runs the full height of the content area on the right.
+        map_x = MARGIN + LEFT_W + GUTTER
+        self.ax_traj = self.fig.add_axes(
+            self._rect(map_x, content_bottom, MAP_W, content_top - content_bottom)
+        )
+
+        # Left column: the camera frame hangs from the top, the count strip
+        # sits on the bottom, both flush with the map's edges.
+        frame_w = min(LEFT_W, (content_top - content_bottom - COUNTS_H) * img_w / img_h)
+        frame_h = frame_w * img_h / img_w
         frame_x = MARGIN + (LEFT_W - frame_w) / 2
-
         self.ax_img = self.fig.add_axes(
             self._rect(frame_x, content_top - frame_h, frame_w, frame_h)
         )
-        counts_top = content_top - frame_h - GAP - TITLE_H
         self.ax_counts = self.fig.add_axes(
-            self._rect(MARGIN + 16, content_bottom, LEFT_W - 16, counts_top - content_bottom)
+            self._rect(MARGIN, content_bottom, LEFT_W, COUNTS_H)
         )
 
-        # Right column: global trajectory above, zoomed local view below.
-        right_x = MARGIN + LEFT_W + 44
-        split = content_bottom + (content_top - content_bottom) * 0.44
-        self.ax_traj = self.fig.add_axes(
-            self._rect(right_x, split + TITLE_H, RIGHT_W, content_top - split - TITLE_H)
-        )
-        self.ax_local = self.fig.add_axes(
-            self._rect(right_x, content_bottom + 16, RIGHT_W, split - content_bottom - 20)
-        )
+        # A short note centred in the space between them, so the left column
+        # reads as three deliberate blocks rather than two with a hole between.
+        band_top = content_top - frame_h
+        band_bottom = content_bottom + COUNTS_H + TITLE_H
+        self._notes_y = ((band_top + band_bottom) / 2 + 3 * 19 / 2) / FIG_H
+        self._notes_x = frame_x / FIG_W
 
-        for ax in (self.ax_img, self.ax_counts, self.ax_traj, self.ax_local):
+        for ax in (self.ax_img, self.ax_counts, self.ax_traj):
             ax.set_facecolor(BG)
 
         self._axes_built = True
@@ -193,6 +196,26 @@ class Visualizer:
                 fontsize=7.5,
                 color=INK_3,
             )
+
+    def _draw_notes(self):
+        if self._notes_drawn:
+            return
+        lines = [
+            ("brick", "keypoints the current pose is solved from"),
+            ("slate", "candidates still waiting for enough parallax"),
+            ("map", "every landmark triangulated so far, from above"),
+        ]
+        for i, (lead, text) in enumerate(lines):
+            y = self._notes_y - i * 19 / FIG_H
+            self.fig.text(
+                self._notes_x, y, lead.upper(), va="top", ha="left",
+                family=MONO, fontsize=7.5, color=INK_3,
+            )
+            self.fig.text(
+                self._notes_x + 52 / FIG_W, y, text, va="top", ha="left",
+                family=MONO, fontsize=7.5, color=INK_2,
+            )
+        self._notes_drawn = True
 
     def _draw_header(self, state, inlier_ratio, fps):
         for artist in self._header_artists:
@@ -311,16 +334,16 @@ class Visualizer:
 
         if segments:
             ax.add_collection(
-                LineCollection(segments, colors=[RED], linewidths=0.9, alpha=0.5)
+                LineCollection(segments, colors=[RED], linewidths=1.1, alpha=0.5)
             )
 
         if state.C.shape[1] > 0:
             ax.scatter(
                 state.C[0],
                 state.C[1],
-                s=5,
+                s=7,
                 c=[BLUE],
-                alpha=0.55,
+                alpha=0.6,
                 linewidths=0,
                 zorder=3,
             )
@@ -328,7 +351,7 @@ class Visualizer:
             ax.scatter(
                 state.P[0],
                 state.P[1],
-                s=9,
+                s=11,
                 c=[RED],
                 alpha=0.95,
                 linewidths=0,
@@ -364,12 +387,11 @@ class Visualizer:
         ax.set_ylim(0, top)
         ax.set_xlim(x[0], max(x[0] + COUNT_WINDOW - 1, x[-1]))
 
-        ax.grid(axis="y", color=GRID, linewidth=0.8, linestyle="-")
         ax.set_axisbelow(True)
 
         for values, colour in ((cd, BLUE), (kp, RED)):
             ax.fill_between(x, values, color=colour, alpha=0.08, linewidth=0)
-            ax.plot(x, values, color=colour, linewidth=1.6, solid_capstyle="round")
+            ax.plot(x, values, color=colour, linewidth=1.4, solid_capstyle="round")
 
         # Direct end labels instead of a legend box. Nudge them apart (never
         # onto each other) when the two series end close together.
@@ -399,9 +421,12 @@ class Visualizer:
                 [path_effects.withStroke(linewidth=3.0, foreground=BG)]
             )
 
+        # The strip is short, so it carries the fewest ticks that still place
+        # the curves; the end labels carry the current values.
         self._style_axes(ax)
-        ax.yaxis.set_major_locator(MaxNLocator(4, integer=True, steps=[1, 2, 5, 10]))
-        ax.xaxis.set_major_locator(MaxNLocator(6, integer=True, steps=[1, 2, 5, 10]))
+        ax.yaxis.set_major_locator(MaxNLocator(2, integer=True, steps=[1, 2, 5, 10]))
+        ax.xaxis.set_major_locator(MaxNLocator(4, integer=True, steps=[1, 2, 5, 10]))
+        ax.tick_params(labelsize=7.5)
         self._panel_title(ax, "landmarks in play", f"last {COUNT_WINDOW} frames")
 
     def _map_frame(self, ax, span):
@@ -429,17 +454,17 @@ class Visualizer:
         )
         ax.plot(
             [x0, x0 + frac], [y0, y0], transform=ax.transAxes,
-            color=INK_2, linewidth=1.1, solid_capstyle="butt", zorder=10,
+            color=INK_2, linewidth=1.4, solid_capstyle="butt", zorder=10,
         )
         for xt in (x0, x0 + frac):
             ax.plot(
                 [xt, xt], [y0 - 0.018, y0 + 0.018], transform=ax.transAxes,
-                color=INK_2, linewidth=1.1, zorder=10,
+                color=INK_2, linewidth=1.4, zorder=10,
             )
         label = f"{step:g}" if step >= 1 else f"{step:.2g}"
         ax.annotate(
             f"{label} u", xy=(x0 + frac / 2, y0 + 0.028), xycoords="axes fraction",
-            ha="center", va="bottom", family=MONO, fontsize=7, color=INK_2, zorder=10,
+            ha="center", va="bottom", family=MONO, fontsize=8.5, color=INK_2, zorder=10,
         )
 
     def _camera_centres(self, pose_history):
@@ -462,9 +487,9 @@ class Visualizer:
             [tip, base + perp * size * 0.52, base - perp * size * 0.52, tip]
         )
         ax.fill(poly[:, 0], poly[:, 1], color=RED, alpha=0.18, zorder=6, linewidth=0)
-        ax.plot(poly[:, 0], poly[:, 1], color=RED, linewidth=1.1, zorder=7)
+        ax.plot(poly[:, 0], poly[:, 1], color=RED, linewidth=1.4, zorder=7)
         ax.scatter(
-            [tip[0]], [tip[1]], s=26, c=[RED], edgecolors=[BG], linewidths=1.6, zorder=8
+            [tip[0]], [tip[1]], s=52, c=[RED], edgecolors=[BG], linewidths=2.0, zorder=8
         )
 
     def _draw_trajectory(self, state, pose_history):
@@ -497,14 +522,14 @@ class Visualizer:
                 keep &= (cloud[row] > lo - 0.5 * span_r) & (cloud[row] < hi + 0.5 * span_r)
             cloud = cloud[:, keep]
             ax.scatter(
-                cloud[0], cloud[1], s=1.3, c=[BLUE], alpha=0.22, linewidths=0, zorder=2
+                cloud[0], cloud[1], s=2.2, c=[BLUE], alpha=0.26, linewidths=0, zorder=2
             )
 
         ax.plot(
             centres[:, 0],
             centres[:, 1],
             color=RED,
-            linewidth=1.5,
+            linewidth=2.0,
             solid_capstyle="round",
             solid_joinstyle="round",
             zorder=5,
@@ -524,69 +549,24 @@ class Visualizer:
 
         if len(centres) > 1:
             ax.scatter(
-                [centres[0, 0]], [centres[0, 1]], s=26, facecolors="none",
-                edgecolors=[INK_2], linewidths=1.0, zorder=5,
+                [centres[0, 0]], [centres[0, 1]], s=46, facecolors="none",
+                edgecolors=[INK_2], linewidths=1.2, zorder=5,
             )
             ax.annotate(
-                "START", xy=(centres[0, 0], centres[0, 1]), xytext=(8, 6),
+                "START", xy=(centres[0, 0], centres[0, 1]), xytext=(10, 7),
                 textcoords="offset points", ha="left", va="bottom",
-                family=MONO, fontsize=7, color=INK_2, zorder=6,
+                family=MONO, fontsize=8, color=INK_2, zorder=6,
             )
-        self._draw_camera_marker(ax, centres[-1], headings[-1], span * 0.055)
+        self._draw_camera_marker(ax, centres[-1], headings[-1], span * 0.035)
 
-        self._map_frame(ax, span)
-
-    def _draw_local(self, state, pose_history):
-        ax = self.ax_local
-        ax.cla()
-        ax.set_facecolor(BG)
-        self._panel_title(ax, "local view", f"last {LOCAL_POSES} poses")
-
-        centres, headings = self._camera_centres(pose_history[-LOCAL_POSES:])
-        if len(centres) == 0:
-            return
-        here = centres[-1]
-
-        landmarks = state.X[[0, 2], :]
-        radius = None
-        if landmarks.shape[1] > 0:
-            distances = np.linalg.norm(landmarks - here[:, None], axis=0)
-            # Median distance, not mean: a handful of far landmarks must not
-            # decide how far the local view zooms out.
-            radius = self.range_threshold * np.median(distances)
-            near = landmarks[:, distances <= radius]
-            if near.shape[1] > 0:
-                ax.scatter(
-                    near[0], near[1], s=3.4, c=[BLUE], alpha=0.45, linewidths=0, zorder=2
-                )
-
-        path_reach = np.abs(centres - here).max() if len(centres) > 1 else 0.0
-        if radius is None or not np.isfinite(radius) or radius <= 0:
-            radius = max(path_reach, 1e-6)
-        radius = max(radius, path_reach * 1.1, 1e-6)
-
-        ax.plot(
-            centres[:, 0], centres[:, 1], color=RED, linewidth=1.5, zorder=5,
-            solid_capstyle="round",
-        )
-        self._draw_camera_marker(ax, here, headings[-1], radius * 0.10)
-
-        ax.set_xlim(here[0] - radius, here[0] + radius)
-        ax.set_ylim(here[1] - radius, here[1] + radius)
-        ax.set_aspect("equal")
-        self._map_frame(ax, 2 * radius)
         ax.annotate(
             "u = bootstrap baseline; monocular scale is relative",
-            xy=(0, 0),
-            xycoords="axes fraction",
-            xytext=(0, -14),
-            textcoords="offset points",
-            ha="left",
-            va="top",
-            family=MONO,
-            fontsize=7,
-            color=INK_3,
+            xy=(1, 0), xycoords="axes fraction", xytext=(0, -16),
+            textcoords="offset points", ha="right", va="top",
+            family=MONO, fontsize=7.5, color=INK_3,
         )
+
+        self._map_frame(ax, span)
 
     # ------------------------------------------------------------------
 
@@ -603,10 +583,10 @@ class Visualizer:
             self._build_axes(image_curr.shape)
 
         self._draw_header(state, inlier_ratio, fps)
+        self._draw_notes()
         self._draw_frame(state, image_curr, flow)
         self._draw_counts(state)
         self._draw_trajectory(state, pose_history)
-        self._draw_local(state, pose_history)
 
         if self.save_dir is not None:
             path = os.path.join(self.save_dir, f"frame_{self.n_saved:05d}.png")
