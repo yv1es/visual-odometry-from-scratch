@@ -5,6 +5,7 @@ import numpy as np
 import parameters as params
 import time
 
+from bundle_adjustment import SlidingWindow, optimise
 from visualizer import Visualizer
 
 
@@ -61,6 +62,7 @@ def process(
     K: np.ndarray,
     pose_history: list[np.ndarray],
     visualizer: Visualizer | None = None,
+    window: SlidingWindow | None = None,
 ) -> S:
     state.i += 1
     start_time = time.time()
@@ -322,6 +324,14 @@ def process(
     print("......... State .........")
     print(f"Currently tracking {state.P.shape[1]} keypoints")
     print(f"Currently tracking {state.C.shape[1]} candidates")
+
+    if window is not None:
+        window.add(len(pose_history) - 1, state.ids, state.P)
+        if state.i % params.BA_EVERY == 0:
+            print()
+            print("......... Bundle adjustment .........")
+            refined = optimise(window, state, pose_history, K)
+            print(f"Refined {refined} landmarks over the last keyframes")
 
     # FPS of the pipeline itself, measured before the optional rendering
     elapsed_time = time.time() - start_time
