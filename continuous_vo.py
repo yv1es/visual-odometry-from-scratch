@@ -84,6 +84,7 @@ def process(
     p_prev_tracked = p_prev_all[:, status]
     p_curr_klt = p_curr_klt.T
     X_klt = state.X[:, status]
+    ids_klt = state.ids[status]
     print(f"KLT found {np.sum(status)} keypoint correspondences")
 
     # P3P needs at least four correspondences, RANSAC on top of it needs a few
@@ -135,6 +136,7 @@ def process(
     X_inliers = X_klt[:, inliers]
     state.P = p1_inliers.T
     state.X = X_inliers
+    state.ids = ids_klt[inliers]
 
     # Where the surviving keypoints came from, for the visualizer's tracks
     flow = (p_prev_tracked[:, inliers], p1_inliers.T)
@@ -243,9 +245,14 @@ def process(
                 c_curr_group_filtered = c_curr_group[:, mask_ok]
                 n_kept += int(mask_ok.sum())
 
-                # Append to state
+                # Append to state, each new landmark with an id of its own
+                n_new = X_new.shape[1]
                 state.P = np.hstack((state.P, c_curr_group_filtered))
                 state.X = np.hstack((state.X, X_new))
+                state.ids = np.concatenate(
+                    (state.ids, np.arange(state.next_id, state.next_id + n_new))
+                )
+                state.next_id += n_new
 
             print(f"{n_kept} of them passed the triangulation checks")
 
