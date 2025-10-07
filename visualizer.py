@@ -74,6 +74,7 @@ class Visualizer:
         self.keypoint_counts = []
         self.candidate_counts = []
         self.cloud = []  # landmarks seen so far, for the top-down map
+        self.fps_history = []  # smoothed, because bundle adjustment makes it jump
         self.tracks = {}  # rounded keypoint position -> list of past positions
         self.n_saved = 0
 
@@ -265,7 +266,11 @@ class Visualizer:
         if inlier_ratio is not None:
             stats.append(("inliers", f"{100 * inlier_ratio:.0f}%"))
         if fps is not None:
-            stats.append(("fps", f"{fps:.0f}"))
+            # Bundle adjustment only runs every few frames, so the raw number
+            # flickers between two very different values; show the average.
+            self.fps_history.append(fps)
+            self.fps_history = self.fps_history[-24:]
+            stats.append(("fps", f"{np.mean(self.fps_history):.1f}"))
 
         step = 104 / FIG_W
         for i, (label, value) in enumerate(reversed(stats)):
