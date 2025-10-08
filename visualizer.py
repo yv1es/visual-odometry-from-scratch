@@ -237,11 +237,12 @@ class Visualizer:
             self.fig.text(
                 x0,
                 top,
-                "M O N O C U L A R   V I S U A L   O D O M E T R Y",
+                "MONOCULAR VISUAL ODOMETRY",
                 va="top",
                 ha="left",
                 family=MONO,
-                fontsize=12,
+                fontsize=12.5,
+                fontweight="bold",
                 color=INK,
             )
         )
