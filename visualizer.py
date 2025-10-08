@@ -26,7 +26,12 @@ INK = "#15181c"  # near-black, primary text
 INK_2 = "#5f6771"  # secondary grey
 INK_3 = "#868e97"  # faint grey
 
-RED = "#a0442c"  # brick: the camera and what it localises against
+RED = "#a0442c"  # brick: the camera path and the frustum on the map
+# Tracked keypoints are yellow: they are drawn over a grey camera frame,
+# where brick sank into the mid tones. YELLOW_INK is the same hue taken
+# down far enough to stay legible on the off-white page.
+YELLOW = "#ffc400"
+YELLOW_INK = "#a87b00"
 BLUE = "#2b5b86"  # slate: candidates waiting to be triangulated
 
 
@@ -202,7 +207,7 @@ class Visualizer:
         if self._notes_drawn:
             return
         lines = [
-            ("brick", "keypoints the current pose is solved from"),
+            ("yellow", "keypoints the current pose is solved from"),
             ("slate", "candidates still waiting for enough parallax"),
             ("map", "every landmark triangulated so far, from above"),
         ]
@@ -340,7 +345,7 @@ class Visualizer:
 
         if segments:
             ax.add_collection(
-                LineCollection(segments, colors=[RED], linewidths=1.1, alpha=0.5)
+                LineCollection(segments, colors=[YELLOW], linewidths=1.1, alpha=0.65)
             )
 
         if state.C.shape[1] > 0:
@@ -358,7 +363,7 @@ class Visualizer:
                 state.P[0],
                 state.P[1],
                 s=11,
-                c=[RED],
+                c=[YELLOW],
                 alpha=0.95,
                 linewidths=0,
                 zorder=4,
@@ -375,7 +380,7 @@ class Visualizer:
             ax.spines[side].set_color(RULE)
 
         self._panel_title(ax, "camera")
-        self._panel_key(ax, [("tracked", RED), ("candidate", BLUE)])
+        self._panel_key(ax, [("tracked", YELLOW_INK), ("candidate", BLUE)])
 
     def _draw_counts(self, state):
         ax = self.ax_counts
@@ -395,7 +400,7 @@ class Visualizer:
 
         ax.set_axisbelow(True)
 
-        for values, colour in ((cd, BLUE), (kp, RED)):
+        for values, colour in ((cd, BLUE), (kp, YELLOW_INK)):
             ax.fill_between(x, values, color=colour, alpha=0.08, linewidth=0)
             ax.plot(x, values, color=colour, linewidth=1.4, solid_capstyle="round")
 
@@ -406,7 +411,7 @@ class Visualizer:
         if gap < 0.09:
             lower = "tracked" if kp[-1] <= cd[-1] else "candidates"
             offsets[lower] = -10
-        for values, colour, label in ((kp, RED, "tracked"), (cd, BLUE, "candidates")):
+        for values, colour, label in ((kp, YELLOW_INK, "tracked"), (cd, BLUE, "candidates")):
             ax.scatter(
                 [x[-1]], [values[-1]], s=22, c=[colour], linewidths=1.6,
                 edgecolors=[BG], zorder=5,
